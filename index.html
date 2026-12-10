@@ -213,7 +213,12 @@ svg text{font-family:"Segoe UI",Roboto,Arial,sans-serif}
 
   <div class="card">
     <h2><span class="n">2</span>Marcha de planta y producción</h2>
-    <div class="grid g3">
+    <label class="check" style="margin:0 0 12px;font-weight:600"><input type="checkbox" id="pPlantaParada" onchange="togglePlantaParada()"> 🛑 Planta parada (no funcionó en mi turno)</label>
+    <div id="boxParada" class="grid g2 oculto" style="margin-bottom:14px;padding:12px;border:1px solid #f1c4bf;background:#fdecea;border-radius:8px">
+      <div><label>Motivo</label><select id="pParMotivo"><option value="">Elegir…</option><option>Silos llenos</option><option>Falta de materia prima</option><option>Otros</option></select></div>
+      <div><label>Comentario</label><input id="pParCom" placeholder="Detalle (opcional)"></div>
+    </div>
+    <div class="grid g3" id="boxMarcha">
       <div>
         <label>Hora de arranque de planta</label><input type="time" id="pArranque">
         <label class="check"><input type="checkbox" id="pRecibioMarcha" onchange="toggleHora('pArranque',this)"> Recibí la planta en marcha</label>
@@ -359,7 +364,13 @@ svg text{font-family:"Segoe UI",Roboto,Arial,sans-serif}
       <div style="font-size:12px;color:var(--suave);margin-top:8px">Cálculo: V = chapas × π·D²/4 × alto chapa + %cono × (π·D²/4 × alto cono ÷ 3). Stock = V × densidad. Capacidad: si la dejás vacía se calcula con las chapas totales y el cono lleno.</div>
     </div>
     <div style="text-align:right"><button class="btn verde" onclick="guardarConf()">Guardar configuración</button></div>
-    <div id="msgConf" style="margin-bottom:30px"></div>
+    <div id="msgConf" style="margin-bottom:18px"></div>
+    <div class="card" style="border-color:#f1c4bf">
+      <h2 style="color:var(--rojo)">Reiniciar base de datos</h2>
+      <div style="font-size:14px;margin-bottom:12px">Borra <b>todos los partes, paradas, silos y novedades de supervisión</b> de la planilla y de este equipo. La configuración se conserva. No se puede deshacer.</div>
+      <button class="btn" style="background:var(--rojo)" onclick="reiniciarBase()">🗑 Borrar todos los datos</button>
+      <div id="msgReset"></div>
+    </div>
   </div>
 </div>
 </main>
@@ -472,6 +483,7 @@ function disponibilidad(silos){
 // Horas en marcha del turno: de arranque (o entrada) a parada (o salida)
 const aMin = h => { const [a,b]=String(h).split(":").map(Number); return a*60+b; };
 function horasMarcha(p){
+  if(p.plantaParada) return 0;
   const h = CONF.horarios[p.turno] || {ini:"00:00",fin:"00:00"};
   const ini = p.recibioMarcha ? h.ini : p.arranque, fin = p.entregoMarcha ? h.fin : p.parada;
   if(!ini || !fin) return 0;
@@ -483,8 +495,9 @@ const fmtH = h => { const m=Math.round(h*60); return `${Math.floor(m/60)} h ${St
 const nombresDestino = p => p.silos.filter(s=>s.destino).map(s=>s.nombre).join(", ") || "—";
 // Colores de gráficos (validados para daltonismo)
 const COL_TURNO = {"Mañana":"#2f5f9e", "Tarde":"#5aa832"};
-const txtArranque = p => p.recibioMarcha ? "En marcha" : (p.arranque ? p.arranque+" h" : "—");
-const txtParada   = p => p.entregoMarcha ? "Quedó en marcha" : (p.parada ? p.parada+" h" : "—");
+const txtPlantaParada = p => p.plantaParada ? `Planta parada · ${p.plantaParada.motivo}${p.plantaParada.com?": "+p.plantaParada.com:""}` : "";
+const txtArranque = p => p.plantaParada ? "Planta parada" : p.recibioMarcha ? "En marcha" : (p.arranque ? p.arranque+" h" : "—");
+const txtParada   = p => p.plantaParada ? "Planta parada" : p.entregoMarcha ? "Quedó en marcha" : (p.parada ? p.parada+" h" : "—");
 
 /* ================= Comunicación con Google Sheets ================= */
 async function enviarSheets(cuerpo){   // POST con texto plano (evita el bloqueo CORS de Apps Script)
@@ -537,7 +550,8 @@ function armarParte(){
   $("pTurno").innerHTML = CONF.turnos.map(t=>`<option>${t}</option>`).join("");
   $("pTurno").selectedIndex = new Date().getHours() < 14 ? 0 : 1;
   ["pArranque","pParada","pTn","pNov"].forEach(id=>$(id).value="");
-  ["pRecibioMarcha","pEntregoMarcha"].forEach(id=>{ $(id).checked=false; });
+  ["pRecibioMarcha","pEntregoMarcha","pPlantaParada"].forEach(id=>{ $(id).checked=false; });
+  $("pParMotivo").value=""; $("pParCom").value=""; togglePlantaParada();
   $("pArranque").disabled=false; $("pParada").disabled=false;
   $("msgParte").innerHTML=""; $("envioParte").classList.add("oculto"); $("vistaParteDoc").classList.add("oculto"); $("grupoTxt").textContent = CONF.grupoWA;
   fotos=[]; pintarFotos(); ultimoParte=null;
@@ -549,6 +563,14 @@ function armarParte(){
   $("errSilos").innerHTML = ""; $("listaParadas").innerHTML = "";
   $("notaCap").textContent = `Tn perdidas = minutos ÷ 60 × ${fmt(CONF.capacidad,1)} Tn/h (capacidad teórica).`;
   recalc();
+}
+// Planta parada todo el turno: no hay horas ni producción, se pide el motivo
+function togglePlantaParada(){
+  const on = $("pPlantaParada").checked;
+  $("boxParada").classList.toggle("oculto", !on);
+  ["pArranque","pParada","pTn","pRecibioMarcha","pEntregoMarcha"].forEach(id=>{ $(id).disabled = on; });
+  if(on){ ["pArranque","pParada"].forEach(id=>$(id).value=""); $("pTn").value="0"; $("pRecibioMarcha").checked=false; $("pEntregoMarcha").checked=false; }
+  else { if($("pTn").value==="0") $("pTn").value=""; }
 }
 function toggleHora(id, chk){ $(id).disabled = chk.checked; if(chk.checked) $(id).value=""; }
 
@@ -652,6 +674,8 @@ function recalc(){
 
 async function guardarParte(){
   const faltan=[], tnTxt=$("pTn").value.trim(), tn=nro(tnTxt);
+  const parada = $("pPlantaParada").checked;
+  if(parada && !$("pParMotivo").value) faltan.push("motivo de planta parada");
   if(tnTxt==="") faltan.push("toneladas producidas");
   if(tn>0 && !$("pArranque").value && !$("pRecibioMarcha").checked) faltan.push("hora de arranque (o marcá «Recibí la planta en marcha»)");
   if(tn>0 && !$("pParada").value && !$("pEntregoMarcha").checked) faltan.push("hora de parada (o marcá «Entregué la planta en marcha»)");
@@ -664,6 +688,7 @@ async function guardarParte(){
     arranque:$("pArranque").value, recibioMarcha:$("pRecibioMarcha").checked,
     parada:$("pParada").value, entregoMarcha:$("pEntregoMarcha").checked,
     tn, silos:leerSilos().map(({errores,...s})=>s), paradas:leerParadas().map(({_fila,...x})=>x),
+    plantaParada: parada ? {motivo:$("pParMotivo").value, com:$("pParCom").value.trim()} : null,
     novedades:$("pNov").value.trim(), guardado:new Date().toISOString()};   // las fotos NO van acá
   p.horasMarcha = Math.round(horasMarcha(p)*100)/100;
   ultimoParte = p;
@@ -734,7 +759,7 @@ const encabezadoPdf = (titulo, sub) => `<div style="display:flex;align-items:cen
 
 function textoParte(p){
   const minT = p.paradas.reduce((a,x)=>a+x.min,0);
-  return `*PAMPASS – Parte de turno*\n${fFecha(p.fecha)} · Turno ${p.turno} · ${p.operario}\n`+
+  return `*PAMPASS – Parte de turno*\n${fFecha(p.fecha)} · Turno ${p.turno} · ${p.operario}\n`+(p.plantaParada?`🛑 ${txtPlantaParada(p)}\n`:"")+
     `Producción: ${fmt(p.tn)} Tn → ${nombresDestino(p)}\nArranque: ${txtArranque(p)} · Parada: ${txtParada(p)} (${fmtH(hMarcha(p))} en marcha)\n`+
     `Paradas: ${p.paradas.length} (${minT} min → ${fmt(tnPerdidas(minT))} Tn)\n`+
     `Stock silos: ${fmt(p.silos.reduce((a,s)=>a+s.tn,0))} Tn`+(p.novedades?`\nNovedades: ${p.novedades}`:"");
@@ -761,7 +786,7 @@ async function abrirInforme(quien){
   document.querySelectorAll(".solo-admin").forEach(x=>x.classList.toggle("oculto", quien!=="admin"));
   tab(document.querySelector('.tab[data-t="aInforme"]')); perTend(false);
   $("msgInf").innerHTML="";
-  $("iFecha").value = isoDe(Date.now()-864e5);   // a día vencido: por defecto, ayer
+  $("iFecha").value = await ultimoDiaConDatos();   // a día vencido: último día con partes (antes de hoy)
   armarInforme(); reintentarPendientes();
   if(quien==="admin"){ armarHist(); armarConf(); }
 }
@@ -774,9 +799,11 @@ async function listaPartes(){
   if(urlSheets()){ try{ return {ps:(await leerSheets({accion:"lista"})).partes, origen:"Google Sheets"}; }catch(e){} }
   return {ps:cargar("pampass_partes",[]).map(p=>({fecha:p.fecha,turno:p.turno,operario:p.operario,tn:p.tn,cant:p.paradas.length,min:p.paradas.reduce((a,x)=>a+x.min,0)})), origen:"este equipo"};
 }
-// Abre directamente el último día que tiene partes cargados
+// Último día anterior a hoy que tiene partes cargados (si no hay ninguno, ayer)
 async function ultimoDiaConDatos(){
-  const {ps} = await listaPartes(); return ps.length ? ps.map(p=>p.fecha).sort().pop() : hoyISO();
+  const {ps} = await listaPartes(), hoy = hoyISO();
+  const previos = ps.map(p=>p.fecha).filter(f=>f<hoy).sort();
+  return previos.length ? previos.pop() : isoDe(Date.now()-864e5);
 }
 async function partesDelDia(fecha){
   let ps = null, origen = "Google Sheets";
@@ -902,6 +929,7 @@ function bloquesParte(p){
       <td class="r-val"><b class="${rCss(rend==null?null:rend>=CONF.capacidad*0.9)}">${rend==null?'s/d':fmt(rend,2)+' <span class="u">Tn/h</span>'}</b><small>capacidad teórica ${fmt(CONF.capacidad,1)} Tn/h</small></td>
       <td class="r-val"><b class="${minT?'r-no':'r-ok'}">${p.paradas.length} · ${minT} min</b><small>${fmt(tnPerdidas(minT))} Tn perdidas</small></td>
     </tr></tbody></table>`);
+  if(p.plantaParada) b[0] += `<div class="r-aviso">🛑 PLANTA PARADA EN EL TURNO · Motivo: ${esc(p.plantaParada.motivo)}${p.plantaParada.com?" — "+esc(p.plantaParada.com):""}</div>`;
   b.push(`<div class="r-bloque"><div class="r-titulo">PARADAS</div>${rParadasTabla(p.paradas,false)}</div>`);
   b.push(rSilosBloque(`SILOS · NIVEL AL CIERRE DEL TURNO ${p.turno.toUpperCase()}`, p.silos, destinos));
   b.push(`<div class="r-bloque"><div class="r-titulo">NOVEDADES DEL TURNO</div><table><tbody><tr><td class="r-izq" style="padding:10px">${p.novedades?`<div class="r-texto">${esc(p.novedades)}</div>`:'<span class="r-sinnov">Sin novedades.</span>'}</td></tr></tbody></table></div>`);
@@ -911,6 +939,13 @@ function bloquesParte(p){
 }
 
 /* --- Informe diario (supervisor) --- */
+// Últimos n días de producción: lunes a viernes, más sábados/domingos solo si tienen partes
+const esHabil = iso => { const d=new Date(iso+"T12:00").getDay(); return d>=1 && d<=5; };
+function diasHabiles(hasta, n, conDatos){
+  const r=[]; let t=new Date(hasta+"T12:00").getTime();
+  while(r.length<n){ const iso=isoDe(t); if(esHabil(iso) || conDatos.has(iso)) r.unshift(iso); t-=864e5; }
+  return r;
+}
 function serieDias(hasta, n){ const r=[]; for(let k=n-1;k>=0;k--) r.push(isoDe(new Date(hasta+"T12:00").getTime()-k*864e5)); return r; }
 function resumenDia(pd){
   if(!pd.length) return null;
@@ -927,7 +962,7 @@ function bloquesInforme(d){
   const cab = rCab("Planta de texturizado PAMPASS", {titulo:"INFORME DIARIO", sub:fFecha(f)},
     [["Registro Nº","—"],["Revisión","00"],["Emisión",fFecha(hoyISO())],["Elaboró",esc(CONF.elaboro||"Supervisor")]]);
   if(!ps.length) return [cab + `<div class="r-aviso">No hay partes de turno cargados para el ${fFecha(f)}.</div>`];
-  const dias = serieDias(f,30), dias60 = serieDias(f,59);
+  const conDatos = new Set(Object.keys(hist)), dias60 = diasHabiles(f,59,conDatos), dias = dias60.slice(29);
   const res60 = dias60.map(x=>hist[x]||null), res = res60.slice(29);
   const col = k => res60.map(r=>r?r[k]:null), mm = k => { const v=col(k); return v.map((_,i)=>mmovil(v,i)).slice(29); };
   const hoy = res[res.length-1], prom = k => { const v=res.map(r=>r?r[k]:null).filter(v=>v!=null); return v.length? v.reduce((a,x)=>a+x,0)/v.length : null; };
@@ -944,22 +979,17 @@ function bloquesInforme(d){
     <tr class="r-enc"><th style="width:14%">Indicador</th><th style="width:7%">Unidad</th><th style="width:14%">Valor del día</th><th>Evolución últimos 30 días</th><th style="width:13%">Promedio 30 días</th></tr>
     <tr class="r-sec"><td colspan="5">PRODUCCIÓN</td></tr>
     ${fila("Texturizado producido","Tn", fmt(tn), rCss(tn>=CONF.objDia), `obj. ${fmt(CONF.objDia,0)}<br>${ps.map(p=>p.turno+": "+fmt(p.tn)).join(" · ")}`,
-      res.map(r=>r?r.tn:null), CONF.objDia, mm("tn"), prom("tn")!=null?fmt(prom("tn")):"s/d", "días con producción")}
+      res.map(r=>r?r.tn:null), CONF.objDia, mm("tn"), prom("tn")!=null?fmt(prom("tn")):"s/d", "")}
     <tr class="r-sec"><td colspan="5">MARCHA DE PLANTA</td></tr>
-    ${fila("Horas en marcha","h", fmt(hM), rCss(hM>=CONF.objMarcha), `obj. ${fmt(CONF.objMarcha,0)} h<br>${ps.map(p=>p.turno+": "+fmt(hMarcha(p))).join(" · ")}`,
-      res.map(r=>r?r.marcha:null), CONF.objMarcha, mm("marcha"), prom("marcha")!=null?fmt(prom("marcha")):"s/d", "h por día")}
-    ${fila("Rendimiento horario","Tn/h", hoy.rend!=null?fmt(hoy.rend,2):"s/d", rCss(hoy.rend==null?null:hoy.rend>=CONF.capacidad*0.9), `capacidad ${fmt(CONF.capacidad,1)} Tn/h`,
-      res.map(r=>r?r.rend:null), CONF.capacidad, mm("rend"), rendPond!=null?fmt(rendPond,2):"s/d", "ponderado<br>ΣTn / Σh", 2)}
-    <tr class="r-sec"><td colspan="5">ALMACENAMIENTO</td></tr>
-    ${fila("Capacidad libre en silos","Tn", fmt(disp.libre), rCss(disp.pct>=20), `${fmt(disp.pct,0)} % libre<br>de ${fmt(disp.cap,0)} Tn`,
-      res.map(r=>r?r.libre:null), null, mm("libre"), prom("libre")!=null?fmt(prom("libre")):"s/d", "al cierre del día")}
+    ${fila("Horas en marcha","h", fmt(hM), "", "",
+      res.map(r=>r?r.marcha:null), null, mm("marcha"), prom("marcha")!=null?fmt(prom("marcha")):"s/d", "")}
   </tbody></table>
   ${rLeyenda([[COL_VALOR,"Valor diario"],[COL_OBJ,"Objetivo","dash"],[COL_MM,"Media móvil 30 días"]])}`);
   // Acumulado de la semana (lunes a la fecha)
-  const dow = (new Date(f+"T12:00").getDay()+6)%7, sem = serieDias(f, dow+1), rs = sem.map(x=>hist[x]).filter(Boolean);
-  const tnS = rs.reduce((a,r)=>a+r.tn,0), hS = rs.reduce((a,r)=>a+r.marcha,0), pS = rs.reduce((a,r)=>a+r.minPar,0), objS = CONF.objDia*sem.length;
+  const dow = (new Date(f+"T12:00").getDay()+6)%7, sem = serieDias(f, dow+1).filter(x=>esHabil(x)||hist[x]), rs = sem.map(x=>hist[x]).filter(Boolean);
+  const tnS = rs.reduce((a,r)=>a+r.tn,0), hS = rs.reduce((a,r)=>a+r.marcha,0), pS = rs.reduce((a,r)=>a+r.minPar,0), objS = CONF.objDia*sem.filter(esHabil).length;
   b.push(`<div class="r-semana"><span style="font-weight:bold;color:#2C4F6D;letter-spacing:.5px">ACUMULADO SEMANA</span>
-    <span>${fFecha(sem[0]).slice(0,5)} → ${fFecha(f).slice(0,5)} · ${sem.length} de 7 días</span>
+    <span>${fFecha(sem[0]).slice(0,5)} → ${fFecha(f).slice(0,5)} · ${sem.filter(esHabil).length} de 5 días hábiles</span>
     <span>Producción <b>${fmt(tnS)} Tn</b> · <span class="${rCss(tnS>=objS)}" style="font-weight:bold">${fmt(objS?tnS/objS*100:0,0)} % obj.</span></span>
     <span>En marcha <b>${fmt(hS)} h</b></span><span>Paradas <b>${fmtH(pS/60)}</b> · ${fmt(tnPerdidas(pS))} Tn perdidas</span></div>`);
   // Paradas
@@ -982,18 +1012,18 @@ function bloquesInforme(d){
     ${CONF.turnos.map((t,i)=>{ const p=ps.find(x=>x.turno===t);
       return `<tr>${i===0?`<td class="r-sector" rowspan="${CONF.turnos.length}">Texturizado</td>`:''}<td class="r-turno"><b>${t}</b><span>${turnoHorario(t)}</span></td>
       <td class="r-turno" style="width:120px">${p?esc(p.operario):'<span class="r-sinnov">Sin parte</span>'}</td>
-      <td class="r-izq">${p&&p.novedades?`<div class="r-texto">${esc(p.novedades)}</div>`:'<span class="r-sinnov">Sin novedades.</span>'}</td></tr>`; }).join("")}
+      <td class="r-izq">${p&&p.plantaParada?`<div class="r-texto" style="color:#B3261E;font-weight:bold">🛑 ${esc(txtPlantaParada(p))}</div>`:''}${p&&p.novedades?`<div class="r-texto">${esc(p.novedades)}</div>`:(p&&p.plantaParada?'':'<span class="r-sinnov">Sin novedades.</span>')}</td></tr>`; }).join("")}
   </tbody></table></div>`);
   // Silos
   const destinos = [...new Set(ps.flatMap(p=>p.silos.filter(s=>s.destino).map(s=>s.id)))];
   b.push(rSilosBloque(`SILOS · NIVEL AL CIERRE DEL TURNO ${ult.turno.toUpperCase()}`, ult.silos, destinos));
-  b.push(`<div class="r-pie">Fuente: partes de turno PAMPASS (${ps.length} de ${CONF.turnos.length} turnos cargados). Media móvil de 30 días sobre días con producción. Horas en marcha: de arranque (o entrada) a parada (o salida).
+  b.push(`<div class="r-pie">Fuente: partes de turno PAMPASS (${ps.length} de ${CONF.turnos.length} turnos cargados). Gráficos de lunes a viernes (fines de semana solo si hubo producción). Media móvil de 30 días hábiles. Horas en marcha: de arranque (o entrada) a parada (o salida).
     Tn perdidas = minutos parados ÷ 60 × ${fmt(CONF.capacidad,1)} Tn/h. Capacidad libre = capacidad de silos − stock.</div>`);
   return b;
 }
 async function armarInforme(){
   const f=$("iFecha").value; $("informe").innerHTML = `<div class="aviso warn">Cargando…</div>`;
-  const desde = isoDe(new Date(f+"T12:00").getTime()-58*864e5);
+  const desde = isoDe(new Date(f+"T12:00").getTime()-95*864e5);   // alcanza para 59 días hábiles
   const todosPs = await partesRango(desde, f);
   const ps = todosPs.filter(p=>p.fecha===f).sort((a,b)=>CONF.turnos.indexOf(a.turno)-CONF.turnos.indexOf(b.turno));
   const hist = {}; [...new Set(todosPs.map(p=>p.fecha))].forEach(x=>hist[x]=resumenDia(todosPs.filter(p=>p.fecha===x)));
@@ -1032,7 +1062,7 @@ function textoInforme(){
     d.ps.map(p=>`  • Turno ${p.turno} – ${p.operario}: ${fmt(p.tn)} Tn → ${nombresDestino(p)} (arranque ${txtArranque(p)}, parada ${txtParada(p)}, ${fmtH(hMarcha(p))} en marcha)`).join("\n")+
     `\n\nParadas: ${d.todas.length} · ${d.minT} min → ${fmt(d.perd)} Tn perdidas\n`+d.rs.map(r=>`  • ${r.tipo}: ${r.cant} (${r.min} min)`).join("\n")+
     (d.todas.length ? `\n\nDetalle:\n`+d.todas.map(x=>`  • [${x.turno}] ${x.tipo} – ${x.cat?x.cat+" / ":""}${x.motivo}: ${x.min} min${x.com?" – "+x.com:""}`).join("\n") : "")+
-    `\n\nNovedades:\n`+(d.notaSup?`  • Supervisión: ${d.notaSup}\n`:"")+d.ps.map(p=>`  • Turno ${p.turno}: ${p.novedades||"Sin novedades."}`).join("\n")+
+    `\n\nNovedades:\n`+(d.notaSup?`  • Supervisión: ${d.notaSup}\n`:"")+d.ps.map(p=>`  • Turno ${p.turno}: ${p.plantaParada?txtPlantaParada(p)+". ":""}${p.novedades||(p.plantaParada?"":"Sin novedades.")}`).join("\n")+
     `\n\nStock en silos (cierre turno ${d.ult.turno}):\n`+d.ult.silos.map(s=>`  • ${s.nombre}: ${fmt(s.tn)} Tn`).join("\n")+`\n  Total: ${fmt(d.stock)} Tn`+
     (()=>{ const x=disponibilidad(d.ult.silos); return `\n\nDisponibilidad de almacenamiento: ${fmt(x.libre)} Tn libres (${fmt(x.pct,0)} % de ${fmt(x.cap,0)} Tn)`; })();
 }
@@ -1109,7 +1139,8 @@ async function armarTend(){
   $("tendKpis").innerHTML = `<div class="aviso warn">Cargando…</div>`;
   const ps = await partesRango(desde, hasta);
   // Un registro por día del período (los días sin partes quedan vacíos, no en cero)
-  const dias=[]; for(let d=new Date(desde+"T12:00"); isoDe(d)<=hasta; d=new Date(d.getTime()+864e5)) dias.push(isoDe(d));
+  const conDatos = new Set(ps.map(p=>p.fecha));
+  const dias=[]; for(let d=new Date(desde+"T12:00"); isoDe(d)<=hasta; d=new Date(d.getTime()+864e5)){ const iso=isoDe(d); if(esHabil(iso)||conDatos.has(iso)) dias.push(iso); }
   const porDia = dias.map(f=>{
     const pd = ps.filter(p=>p.fecha===f).sort((a,b)=>CONF.turnos.indexOf(a.turno)-CONF.turnos.indexOf(b.turno));
     if(!pd.length) return {f, hay:false};
@@ -1229,6 +1260,16 @@ function armarConf(){
     <td><input data-c="${i}" data-k="d" value="${String(s.d).replace(".",",")}"></td>
     <td><input data-c="${i}" data-k="hChapa" value="${String(s.hChapa).replace(".",",")}"></td>
     <td><input data-c="${i}" data-k="hCono" value="${String(s.hCono).replace(".",",")}"></td></tr>`).join("");
+}
+async function reiniciarBase(){
+  const r = prompt("Se van a borrar TODOS los partes cargados. Escribí BORRAR para confirmar:");
+  if((r||"").trim().toUpperCase()!=="BORRAR"){ $("msgReset").innerHTML=`<div class="aviso warn">Cancelado. No se borró nada.</div>`; return; }
+  ["pampass_partes","pampass_pendientes","pampass_notas"].forEach(k=>{ try{ localStorage.removeItem(k); }catch(e){} });
+  if(urlSheets()){
+    try{ await enviarSheets({accion:"reiniciar"}); $("msgReset").innerHTML=`<div class="aviso ok">✔ Base reiniciada: la planilla y este equipo quedaron sin datos.</div>`; }
+    catch(e){ $("msgReset").innerHTML=`<div class="aviso err">Se borró este equipo, pero la planilla no respondió (${esc(e.message)}). ¿Está publicada la última versión del Apps Script?</div>`; }
+  } else $("msgReset").innerHTML=`<div class="aviso ok">✔ Datos de este equipo borrados.</div>`;
+  armarHist(); armarInforme();
 }
 async function guardarConf(){
   guardar("pampass_url", $("cUrl").value.trim());
