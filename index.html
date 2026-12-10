@@ -142,6 +142,7 @@ svg text{font-family:"Segoe UI",Roboto,Arial,sans-serif}
 .r-doc .r-izq{text-align:left}
 .r-doc .r-sector{width:120px;background:#F1F4F7;font-weight:bold;text-align:center}
 .r-doc .r-turno{width:86px;background:#FAFBFC;font-size:12px}
+.r-doc .r-gen td{background:#FFFBEA}.r-doc .r-gen td.r-sector{background:#FFF3C4}
 .r-doc .r-turno b{display:block}.r-doc .r-turno span{color:#5B6773;font-size:11px}
 .r-doc .r-semana{margin-top:6px;border:1px solid #D5DCE3;background:#F7F9FB;padding:6px 10px;font-size:11.5px;color:#4A5663;display:flex;gap:6px 18px;flex-wrap:wrap;align-items:center}
 .r-doc .r-semana b{color:#1D2733}
@@ -288,6 +289,11 @@ svg text{font-family:"Segoe UI",Roboto,Arial,sans-serif}
         <div><button class="btn" style="width:100%" onclick="copiarImagenInforme()">📋 Copiar imagen</button></div>
         <div><button class="btn gris" style="width:100%" onclick="descargarInformePDF()">📄 PDF</button></div>
       </div>
+      <div style="margin-top:14px"><label>✍ Novedades de supervisión (se agregan al informe)</label>
+        <textarea id="iNota" placeholder="Ej.: se coordinó con mantenimiento el cambio del cortador para el lunes; ingresó camión de soja a las 10 h..." oninput="notaCambiada()"></textarea>
+        <div style="display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap">
+          <button class="btn" onclick="guardarNota()">💾 Guardar y actualizar informe</button>
+          <span id="estNota" style="font-size:13px;color:var(--suave)"></span></div></div>
       <div id="msgInf"></div>
     </div>
     <div class="r-marco" id="informe"></div>
@@ -972,6 +978,7 @@ function bloquesInforme(d){
   <div class="r-tknota">Total 30 días: ${fmt(min30/60)} h parado · ${fmt(tnPerdidas(min30),0)} Tn perdidas a capacidad teórica</div></div>`);
   // Novedades por turno
   b.push(`<div class="r-bloque"><div class="r-titulo">NOVEDADES DEL DÍA</div><table><tbody>
+    <tr class="r-gen"><td class="r-sector">Supervisión</td><td class="r-izq" colspan="3">${d.notaSup?`<div class="r-texto">${esc(d.notaSup)}</div>`:'<span class="r-sinnov">Sin novedades.</span>'}</td></tr>
     ${CONF.turnos.map((t,i)=>{ const p=ps.find(x=>x.turno===t);
       return `<tr>${i===0?`<td class="r-sector" rowspan="${CONF.turnos.length}">Texturizado</td>`:''}<td class="r-turno"><b>${t}</b><span>${turnoHorario(t)}</span></td>
       <td class="r-turno" style="width:120px">${p?esc(p.operario):'<span class="r-sinnov">Sin parte</span>'}</td>
@@ -994,8 +1001,30 @@ async function armarInforme(){
   const rs = resumenTipos(todas), minT = rs.reduce((a,r)=>a+r.min,0), ult = ps[ps.length-1];
   ultimoDia = {f, ps, todas, rs, minT, perd:tnPerdidas(minT), tn:ps.reduce((a,p)=>a+p.tn,0), ult,
                stock: ult ? ult.silos.reduce((a,s)=>a+s.tn,0) : 0, hist, origen: urlSheets()?"Google Sheets":"este equipo"};
-  $("informe").innerHTML = `<div class="r-doc">${bloquesInforme(ultimoDia).join("")}</div>`;
+  ultimoDia.notaSup = await leerNota(f); $("iNota").value = ultimoDia.notaSup;
+  $("estNota").textContent = ultimoDia.notaSup ? "Guardada ✔" : "";
+  pintarInforme();
 }
+function pintarInforme(){ $("informe").innerHTML = `<div class="r-doc">${bloquesInforme(ultimoDia).join("")}</div>`; }
+
+/* ---- Novedades de supervisión: se guardan por día (planilla, hoja Notas, y copia en el equipo) ---- */
+async function leerNota(fecha){
+  const loc = cargar("pampass_notas",{})[fecha] || "";
+  if(urlSheets()){ try{ const r = await leerSheets({accion:"nota", fecha}); if(typeof r.texto==="string") return r.texto || loc; }catch(e){} }
+  return loc;
+}
+function notaCambiada(){ $("estNota").textContent = "Sin guardar · tocá «Guardar y actualizar informe»"; }
+async function guardarNota(){
+  if(!ultimoDia) return;
+  const texto = $("iNota").value.trim(), f = ultimoDia.f;
+  const notas = cargar("pampass_notas",{}); notas[f]=texto; guardar("pampass_notas",notas);
+  ultimoDia.notaSup = texto; pintarInforme();
+  let ok = !urlSheets();
+  if(urlSheets()){ try{ await enviarSheets({accion:"nota", fecha:f, texto}); ok=true; }catch(e){} }
+  $("estNota").textContent = ok ? "Guardada ✔" : "Guardada en este equipo (no se pudo guardar en la planilla)";
+}
+// Antes de enviar o descargar, toma lo que esté escrito aunque no se haya tocado "Guardar"
+function tomarNota(){ if(ultimoDia && ultimoDia.notaSup !== $("iNota").value.trim()) guardarNota(); }
 
 function textoInforme(){
   const d = ultimoDia;
@@ -1003,14 +1032,14 @@ function textoInforme(){
     d.ps.map(p=>`  • Turno ${p.turno} – ${p.operario}: ${fmt(p.tn)} Tn → ${nombresDestino(p)} (arranque ${txtArranque(p)}, parada ${txtParada(p)}, ${fmtH(hMarcha(p))} en marcha)`).join("\n")+
     `\n\nParadas: ${d.todas.length} · ${d.minT} min → ${fmt(d.perd)} Tn perdidas\n`+d.rs.map(r=>`  • ${r.tipo}: ${r.cant} (${r.min} min)`).join("\n")+
     (d.todas.length ? `\n\nDetalle:\n`+d.todas.map(x=>`  • [${x.turno}] ${x.tipo} – ${x.cat?x.cat+" / ":""}${x.motivo}: ${x.min} min${x.com?" – "+x.com:""}`).join("\n") : "")+
-    `\n\nNovedades:\n`+d.ps.map(p=>`  • Turno ${p.turno}: ${p.novedades||"Sin novedades."}`).join("\n")+
+    `\n\nNovedades:\n`+(d.notaSup?`  • Supervisión: ${d.notaSup}\n`:"")+d.ps.map(p=>`  • Turno ${p.turno}: ${p.novedades||"Sin novedades."}`).join("\n")+
     `\n\nStock en silos (cierre turno ${d.ult.turno}):\n`+d.ult.silos.map(s=>`  • ${s.nombre}: ${fmt(s.tn)} Tn`).join("\n")+`\n  Total: ${fmt(d.stock)} Tn`+
     (()=>{ const x=disponibilidad(d.ult.silos); return `\n\nDisponibilidad de almacenamiento: ${fmt(x.libre)} Tn libres (${fmt(x.pct,0)} % de ${fmt(x.cap,0)} Tn)`; })();
 }
 const hayDia = () => { if(!ultimoDia || !ultimoDia.ps.length){ $("msgInf").innerHTML=`<div class="aviso err">No hay datos para ese día.</div>`; return false; } return true; };
 const nombrePdfDia = () => `PAMPASS_Informe_diario_${fFecha(ultimoDia.f).replaceAll("/","-")}.pdf`;
 function copiarCorreo(){ if(!hayDia()) return; navigator.clipboard.writeText(textoInforme().replaceAll("*","")).then(()=>$("msgInf").innerHTML=`<div class="aviso ok">Texto copiado. Pegalo en el correo.</div>`); }
-function descargarInformePDF(){ if(!hayDia()) return; conAviso("msgInf", async()=>{ descargar(await htmlAPdf(bloquesInforme(ultimoDia), nombrePdfDia())); $("msgInf").innerHTML=`<div class="aviso ok">PDF descargado.</div>`; }); }
+function descargarInformePDF(){ if(!hayDia()) return; tomarNota(); conAviso("msgInf", async()=>{ descargar(await htmlAPdf(bloquesInforme(ultimoDia), nombrePdfDia())); $("msgInf").innerHTML=`<div class="aviso ok">PDF descargado.</div>`; }); }
 /* ================= Informe diario por correo (Outlook Classic) =================
    Arma un borrador .eml (X-Unsent) con destinatarios, asunto, el informe como imagen
    en el cuerpo y el PDF adjunto. Al abrirlo, Outlook lo muestra como correo nuevo listo para enviar. */
@@ -1029,7 +1058,7 @@ const b64Blob = async blob => { const u8=new Uint8Array(await blob.arrayBuffer()
 const lineas76 = s => s.match(/.{1,76}/g).join("\r\n");
 const cabUtf8 = s => `=?UTF-8?B?${b64Texto(s)}?=`;
 async function enviarInformeMail(){
-  if(!hayDia()) return;
+  if(!hayDia()) return; tomarNota();
   if(!CONF.mailPara){ $("msgInf").innerHTML=`<div class="aviso err">Falta cargar los destinatarios en Administrador → Configuración → Correo del informe diario.</div>`; return; }
   conAviso("msgInf", async()=>{
     const img = await imagenInforme();
@@ -1057,7 +1086,7 @@ async function enviarInformeMail(){
   });
 }
 function copiarImagenInforme(){
-  if(!hayDia()) return;
+  if(!hayDia()) return; tomarNota();
   conAviso("msgInf", async()=>{
     await navigator.clipboard.write([new ClipboardItem({"image/png": imagenInforme()})]);
     $("msgInf").innerHTML=`<div class="aviso ok">Informe copiado como imagen. Pegalo en el cuerpo del correo con <b>Ctrl+V</b>.</div>`;
