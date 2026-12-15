@@ -54,6 +54,9 @@ td input{padding:7px 9px;font-size:15px}
 .oculto{display:none!important}
 .parada{display:grid;grid-template-columns:150px 1fr 110px 110px 36px;gap:10px;align-items:end;padding:12px;border:1px solid var(--borde);border-left:5px solid var(--suave);border-radius:8px;margin-bottom:10px}
 .parada .com{grid-column:1 / 5}
+.tramo{display:grid;grid-template-columns:34px 1fr 1fr 120px 36px;gap:10px;align-items:start;padding:10px 12px;border:1px solid var(--borde);border-left:5px solid var(--verde);border-radius:8px;margin-bottom:10px}
+.tramo .tn2{width:26px;height:26px;border-radius:50%;background:var(--verde);color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;margin-top:24px;font-size:13px}
+.tramo .tdur{font-weight:700;padding-top:34px;text-align:right}
 .parada .tn{font-weight:700;padding:10px 0;text-align:right}
 .motivos{display:flex;gap:8px}
 .resumenPar{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px}
@@ -174,6 +177,7 @@ svg text{font-family:"Segoe UI",Roboto,Arial,sans-serif}
 @media(max-width:700px){
   .g2,.g3,.g4,.kpis,.kpis.k3{grid-template-columns:1fr 1fr}
   header{padding:8px 12px;gap:10px} header img{height:32px} header .tit{display:none} header .der{gap:6px;font-size:12px}
+  .tramo{grid-template-columns:1fr 1fr}.tramo .tn2,.tramo .tdur{display:none}
   .parada{grid-template-columns:1fr 1fr}.parada .mot,.parada .com{grid-column:1 / 3}.motivos{flex-direction:column}
 }
 @media print{header button,.noprint{display:none!important} body{background:#fff}}
@@ -207,7 +211,7 @@ svg text{font-family:"Segoe UI",Roboto,Arial,sans-serif}
     <div class="grid g3">
       <div><label>Operario</label><input id="pOp" disabled></div>
       <div><label>Fecha</label><input type="date" id="pFecha"></div>
-      <div><label>Turno</label><select id="pTurno"></select></div>
+      <div><label>Turno</label><select id="pTurno" onchange="tramosUI()"></select></div>
     </div>
   </div>
 
@@ -218,15 +222,12 @@ svg text{font-family:"Segoe UI",Roboto,Arial,sans-serif}
       <div><label>Motivo</label><select id="pParMotivo"><option value="">Elegir…</option><option>Silos llenos</option><option>Falta de materia prima</option><option>Otros</option></select></div>
       <div><label>Comentario</label><input id="pParCom" placeholder="Detalle (opcional)"></div>
     </div>
-    <div class="grid g3" id="boxMarcha">
-      <div>
-        <label>Hora de arranque de planta</label><input type="time" id="pArranque">
-        <label class="check"><input type="checkbox" id="pRecibioMarcha" onchange="toggleHora('pArranque',this)"> Recibí la planta en marcha</label>
-      </div>
-      <div>
-        <label>Hora de parada de planta</label><input type="time" id="pParada">
-        <label class="check"><input type="checkbox" id="pEntregoMarcha" onchange="toggleHora('pParada',this)"> Entregué la planta en marcha</label>
-      </div>
+    <div id="boxTramos">
+      <div id="listaTramos"></div>
+      <button class="btn sec" style="margin-top:2px" onclick="agregarTramo()">＋ Agregar otro arranque / parada</button>
+      <div id="totTramos" style="font-size:14px;margin-top:8px;text-align:right"></div>
+    </div>
+    <div class="grid g3" id="boxMarcha" style="margin-top:14px">
       <div>
         <label>Toneladas producidas en mi turno (Tn)</label><input id="pTn" inputmode="decimal" placeholder="0,0">
         <div style="font-size:12px;color:var(--suave);margin-top:6px">Lo producido desde que entrás hasta que salís.</div>
@@ -237,10 +238,11 @@ svg text{font-family:"Segoe UI",Roboto,Arial,sans-serif}
   <div class="card">
     <h2><span class="n">3</span>Stock en silos</h2>
     <table>
-      <thead><tr><th>Silo</th><th style="width:120px;text-align:center">Mandé producción</th><th style="width:150px">% del cono</th><th style="width:150px">Chapas (anillos)</th><th class="num" style="width:150px">Stock estimado</th></tr></thead>
+      <thead><tr><th>Silo</th><th style="width:120px;text-align:center">Mandé producción</th><th style="width:150px">% del cono (tolva)</th><th style="width:150px">Chapas (anillos)</th><th class="num" style="width:150px">Stock estimado</th></tr></thead>
       <tbody id="tSilos"></tbody>
       <tfoot><tr><td colspan="4"><b>Total stock</b></td><td class="num"><b id="stockTot">0,0 Tn</b></td></tr></tfoot>
     </table>
+    <div style="font-size:12px;color:var(--suave);margin-top:8px">El silo se llena desde el cono: las chapas se habilitan recién cuando el cono está al 100 %.</div>
     <div id="errSilos"></div>
   </div>
 
@@ -422,9 +424,9 @@ const CONF_DEF = {
   silos: [                 // geometría A CONFIRMAR · maxChapas: chapas totales (vacío = sin límite)
     {id:"S1", nombre:"Silo 1 (soja)",     d:6, hChapa:0.85, hCono:2,   maxChapas:3, capTn:null},
     {id:"S2", nombre:"Silo 2 (soja)",     d:6, hChapa:0.85, hCono:2,   maxChapas:3, capTn:null},
-    {id:"SA", nombre:"Silo de acopio",    d:8, hChapa:0.85, hCono:2.5, maxChapas:null, capTn:null},
     {id:"S5", nombre:"Silo 5 (girasol)",  d:6, hChapa:0.85, hCono:2,   maxChapas:3, capTn:null},
     {id:"S6", nombre:"Silo 6 (girasol)",  d:6, hChapa:0.85, hCono:2,   maxChapas:3, capTn:null},
+    {id:"SA", nombre:"Silo de acopio",    d:8, hChapa:0.85, hCono:2.5, maxChapas:null, capTn:null},
   ]
 };
 
@@ -458,8 +460,11 @@ CONF.turnos = CONF_DEF.turnos; completarConf();
 function completarConf(){
   ["pinSup","grupoWA","horarios","objDia","objMarcha","elaboro","mailPara","mailCc","mailTexto"].forEach(k=>{ if(!(k in CONF)) CONF[k]=JSON.parse(JSON.stringify(CONF_DEF[k])); });
   CONF.silos.forEach(s=>{ if(!("capTn" in s)) s.capTn=null; });
+  CONF.silos.sort((a,b)=>ordenSilo(a.id)-ordenSilo(b.id));   // silo de acopio siempre al final
   CONF.silos.forEach(s=>{ if(!("maxChapas" in s)){ const d=CONF_DEF.silos.find(x=>x.id===s.id); s.maxChapas = d?d.maxChapas:null; } });
 }
+function ordenSilo(id){ const i=["S1","S2","S5","S6","SA"].indexOf(id); return i<0?99:i; }
+const ordSilos = arr => [...arr].sort((a,b)=>ordenSilo(a.id)-ordenSilo(b.id));
 const urlSheets = () => (cargar("pampass_url","") || SHEETS_URL_FIJA).trim();
 let usuario = null, rol = null, fotos = [], ultimoParte = null, ultimoDia = null, pinPara = null;
 
@@ -485,19 +490,25 @@ const aMin = h => { const [a,b]=String(h).split(":").map(Number); return a*60+b;
 function horasMarcha(p){
   if(p.plantaParada) return 0;
   const h = CONF.horarios[p.turno] || {ini:"00:00",fin:"00:00"};
-  const ini = p.recibioMarcha ? h.ini : p.arranque, fin = p.entregoMarcha ? h.fin : p.parada;
-  if(!ini || !fin) return 0;
-  let d = aMin(fin) - aMin(ini); if(d<0) d += 1440;
-  return d/60;
+  return tramosDe(p).reduce((a,t)=>{
+    const ini = t.recibio ? h.ini : t.arranque, fin = t.entrego ? h.fin : t.parada;
+    if(!ini || !fin) return a;
+    let d = aMin(fin) - aMin(ini); if(d<0) d += 1440;
+    return a + d/60;
+  }, 0);
 }
+// Tramos de marcha del parte (los partes viejos tienen un solo arranque y una sola parada)
+const tramosDe = p => p.tramos ? p.tramos : [{arranque:p.arranque, recibio:p.recibioMarcha, parada:p.parada, entrego:p.entregoMarcha}];
+const txtTramos = p => p.plantaParada ? "Planta parada" : tramosDe(p).filter(t=>t.arranque||t.parada||t.recibio||t.entrego)
+  .map(t=>`${t.recibio?"en marcha":(t.arranque||"—")} → ${t.entrego?"quedó en marcha":(t.parada||"—")}`).join(" · ") || "—";
 const hMarcha = p => (typeof p.horasMarcha==="number") ? p.horasMarcha : horasMarcha(p);
 const fmtH = h => { const m=Math.round(h*60); return `${Math.floor(m/60)} h ${String(m%60).padStart(2,"0")} min`; };
 const nombresDestino = p => p.silos.filter(s=>s.destino).map(s=>s.nombre).join(", ") || "—";
 // Colores de gráficos (validados para daltonismo)
 const COL_TURNO = {"Mañana":"#2f5f9e", "Tarde":"#5aa832"};
 const txtPlantaParada = p => p.plantaParada ? `Planta parada · ${p.plantaParada.motivo}${p.plantaParada.com?": "+p.plantaParada.com:""}` : "";
-const txtArranque = p => p.plantaParada ? "Planta parada" : p.recibioMarcha ? "En marcha" : (p.arranque ? p.arranque+" h" : "—");
-const txtParada   = p => p.plantaParada ? "Planta parada" : p.entregoMarcha ? "Quedó en marcha" : (p.parada ? p.parada+" h" : "—");
+const txtArranque = p => p.plantaParada ? "Planta parada" : tramosDe(p).length>1 ? `${tramosDe(p).length} arranques` : p.recibioMarcha ? "En marcha" : (p.arranque ? p.arranque+" h" : "—");
+const txtParada   = p => p.plantaParada ? "Planta parada" : tramosDe(p).length>1 ? (p.entregoMarcha ? "Quedó en marcha" : `última ${p.parada} h`) : p.entregoMarcha ? "Quedó en marcha" : (p.parada ? p.parada+" h" : "—");
 
 /* ================= Comunicación con Google Sheets ================= */
 async function enviarSheets(cuerpo){   // POST con texto plano (evita el bloqueo CORS de Apps Script)
@@ -549,10 +560,9 @@ function armarParte(){
   $("pOp").value = usuario; $("pFecha").value = hoyISO();
   $("pTurno").innerHTML = CONF.turnos.map(t=>`<option>${t}</option>`).join("");
   $("pTurno").selectedIndex = new Date().getHours() < 14 ? 0 : 1;
-  ["pArranque","pParada","pTn","pNov"].forEach(id=>$(id).value="");
-  ["pRecibioMarcha","pEntregoMarcha","pPlantaParada"].forEach(id=>{ $(id).checked=false; });
+  ["pTn","pNov"].forEach(id=>$(id).value="");
+  $("pPlantaParada").checked=false; $("listaTramos").innerHTML=""; agregarTramo();
   $("pParMotivo").value=""; $("pParCom").value=""; togglePlantaParada();
-  $("pArranque").disabled=false; $("pParada").disabled=false;
   $("msgParte").innerHTML=""; $("envioParte").classList.add("oculto"); $("vistaParteDoc").classList.add("oculto"); $("grupoTxt").textContent = CONF.grupoWA;
   fotos=[]; pintarFotos(); ultimoParte=null;
   $("tSilos").innerHTML = CONF.silos.map(s=>`<tr><td><b>${esc(s.nombre)}</b></td>
@@ -568,11 +578,45 @@ function armarParte(){
 function togglePlantaParada(){
   const on = $("pPlantaParada").checked;
   $("boxParada").classList.toggle("oculto", !on);
-  ["pArranque","pParada","pTn","pRecibioMarcha","pEntregoMarcha"].forEach(id=>{ $(id).disabled = on; });
-  if(on){ ["pArranque","pParada"].forEach(id=>$(id).value=""); $("pTn").value="0"; $("pRecibioMarcha").checked=false; $("pEntregoMarcha").checked=false; }
+  $("boxTramos").classList.toggle("oculto", on); $("pTn").disabled = on;
+  if(on){ $("listaTramos").innerHTML=""; agregarTramo(); $("pTn").value="0"; }
   else { if($("pTn").value==="0") $("pTn").value=""; }
 }
-function toggleHora(id, chk){ $(id).disabled = chk.checked; if(chk.checked) $(id).value=""; }
+
+/* --- Marcha de planta: uno o varios tramos de arranque → parada en el turno --- */
+function agregarTramo(){
+  const div=document.createElement("div"); div.className="tramo";
+  div.innerHTML=`<div class="tn2"></div>
+    <div><label>Arranque</label><input type="time" class="tArr" oninput="tramosUI()">
+      <label class="check cRec"><input type="checkbox" class="tRec" onchange="tramosUI()"> Recibí la planta en marcha</label></div>
+    <div><label>Parada</label><input type="time" class="tPar" oninput="tramosUI()">
+      <label class="check cEnt"><input type="checkbox" class="tEnt" onchange="tramosUI()"> Entregué la planta en marcha</label></div>
+    <div class="tdur">—</div>
+    <div><button class="x" title="Quitar" style="margin-top:22px" onclick="this.closest('.tramo').remove();tramosUI()">✕</button></div>`;
+  $("listaTramos").appendChild(div); tramosUI();
+}
+// "Recibí en marcha" solo en el primer tramo y "Entregué en marcha" solo en el último
+function tramosUI(){
+  const filas=[...document.querySelectorAll("#listaTramos .tramo")], n=filas.length, h=CONF.horarios[$("pTurno").value]||{ini:"00:00",fin:"00:00"};
+  let tot=0;
+  filas.forEach((f,i)=>{
+    const rec=f.querySelector(".tRec"), ent=f.querySelector(".tEnt");
+    if(i>0) rec.checked=false; if(i<n-1) ent.checked=false;
+    f.querySelector(".cRec").style.visibility = i===0 ? "visible" : "hidden";
+    f.querySelector(".cEnt").style.visibility = i===n-1 ? "visible" : "hidden";
+    const a=f.querySelector(".tArr"), p=f.querySelector(".tPar");
+    a.disabled=rec.checked; p.disabled=ent.checked; if(rec.checked) a.value=""; if(ent.checked) p.value="";
+    f.querySelector(".tn2").textContent=i+1; f.querySelector(".x").style.visibility = n>1 ? "visible" : "hidden";
+    const ini=rec.checked?h.ini:a.value, fin=ent.checked?h.fin:p.value;
+    if(ini&&fin){ let d=aMin(fin)-aMin(ini); if(d<0) d+=1440; tot+=d; f.querySelector(".tdur").textContent=fmtH(d/60); }
+    else f.querySelector(".tdur").textContent="—";
+  });
+  $("totTramos").innerHTML = `Total en marcha en el turno: <b>${fmtH(tot/60)}</b>`;
+}
+function leerTramos(){
+  return [...document.querySelectorAll("#listaTramos .tramo")].map(f=>({arranque:f.querySelector(".tArr").value, recibio:f.querySelector(".tRec").checked,
+    parada:f.querySelector(".tPar").value, entrego:f.querySelector(".tEnt").checked}));
+}
 
 /* --- Fotos: quedan solo en memoria para el PDF --- */
 function agregarFotos(inp){
@@ -650,11 +694,13 @@ function leerSilos(){
     const pct = nro(iP.value), ch = nro(iC.value), errores = [];
     const malP = iP.value!=="" && (pct<0 || pct>100 || !iP.checkValidity());
     const malC = iC.value!=="" && (ch<0 || !Number.isInteger(ch) || (s.maxChapas && ch>s.maxChapas) || !iC.checkValidity());
+    const malR = !malC && ch>0 && pct<100;   // regla: sin cono lleno no puede haber chapas
     if(malP) errores.push(`${s.nombre}: el % del cono va de 0 a 100`);
+    if(malR) errores.push(`${s.nombre}: para cargar chapas el cono tiene que estar al 100 %`);
     if(malC) errores.push(`${s.nombre}: las chapas van de 0 a ${s.maxChapas||"∞"} (número entero)`);
-    iP.style.borderColor = malP ? "var(--rojo)" : ""; iC.style.borderColor = malC ? "var(--rojo)" : "";
+    iP.style.borderColor = malP ? "var(--rojo)" : ""; iC.style.borderColor = (malC||malR) ? "var(--rojo)" : "";
     const destino = document.querySelector(`[data-dest="${s.id}"]`).checked;
-    return {id:s.id, nombre:s.nombre, destino, pct, chapas:ch, tn:(malP||malC)?0:cubicar(s,ch,pct), errores};
+    return {id:s.id, nombre:s.nombre, destino, pct, chapas:ch, tn:(malP||malC||malR)?0:cubicar(s,ch,pct), errores};
   });
 }
 function resumenTipos(paradas){
@@ -662,6 +708,13 @@ function resumenTipos(paradas){
     return {tipo:t, color:TIPOS[t].color, cant:ps.length, min, tn:tnPerdidas(min)}; });
 }
 function recalc(){
+  // habilita las chapas solo con el cono al 100 %
+  CONF.silos.forEach(s=>{
+    const iP=document.querySelector(`[data-s="${s.id}"][data-k="pct"]`), iC=document.querySelector(`[data-s="${s.id}"][data-k="ch"]`);
+    const lleno = iP.value!=="" && nro(iP.value)===100;
+    iC.disabled = !lleno; if(!lleno) iC.value="";
+    iC.placeholder = lleno ? (s.maxChapas?"0 a "+s.maxChapas:"0") : "cono al 100 %";
+  });
   const ss = leerSilos(); ss.forEach(s=>$("st_"+s.id).textContent = s.errores.length ? "—" : fmt(s.tn)+" Tn");
   const errS = ss.flatMap(s=>s.errores);
   $("errSilos").innerHTML = errS.length ? `<div class="aviso err">⚠ ${errS.join("<br>⚠ ")}</div>` : "";
@@ -677,16 +730,22 @@ async function guardarParte(){
   const parada = $("pPlantaParada").checked;
   if(parada && !$("pParMotivo").value) faltan.push("motivo de planta parada");
   if(tnTxt==="") faltan.push("toneladas producidas");
-  if(tn>0 && !$("pArranque").value && !$("pRecibioMarcha").checked) faltan.push("hora de arranque (o marcá «Recibí la planta en marcha»)");
-  if(tn>0 && !$("pParada").value && !$("pEntregoMarcha").checked) faltan.push("hora de parada (o marcá «Entregué la planta en marcha»)");
+  const tramos = parada ? [] : leerTramos(), nt = tramos.length;
+  const algoCargado = tramos.some(x=>x.arranque||x.parada||x.recibio||x.entrego);
+  if(!parada && (tn>0 || algoCargado)) tramos.forEach((x,i)=>{
+    if(!x.arranque && !x.recibio) faltan.push(`hora de arranque del tramo ${i+1}`+(i===0?" (o marcá «Recibí la planta en marcha»)":""));
+    if(!x.parada && !x.entrego) faltan.push(`hora de parada del tramo ${i+1}`+(i===nt-1?" (o marcá «Entregué la planta en marcha»)":""));
+  });
   leerSilos().forEach(s=>s.errores.forEach(e=>faltan.push(e)));
   if(tn>0 && !leerSilos().some(s=>s.destino)) faltan.push("a qué silo(s) mandaste la producción (columna «Mandé producción»)");
   leerParadas().forEach((p,i)=>{ if(!p.tipo||!p.motivo||!p.min) faltan.push(`parada ${i+1} (tipo, motivo y minutos)`); });
   if(faltan.length){ $("msgParte").innerHTML=`<div class="aviso err">⚠ Falta completar o corregir:<br>• ${faltan.join("<br>• ")}</div>`; return; }
 
   const p = {fecha:$("pFecha").value, turno:$("pTurno").value, operario:usuario,
-    arranque:$("pArranque").value, recibioMarcha:$("pRecibioMarcha").checked,
-    parada:$("pParada").value, entregoMarcha:$("pEntregoMarcha").checked,
+    tramos: algoCargado ? tramos : [],
+    // primer arranque y última parada (columnas de la planilla)
+    arranque: tramos[0]?.arranque||"", recibioMarcha: !!tramos[0]?.recibio,
+    parada: tramos[nt-1]?.parada||"", entregoMarcha: !!tramos[nt-1]?.entrego,
     tn, silos:leerSilos().map(({errores,...s})=>s), paradas:leerParadas().map(({_fila,...x})=>x),
     plantaParada: parada ? {motivo:$("pParMotivo").value, com:$("pParCom").value.trim()} : null,
     novedades:$("pNov").value.trim(), guardado:new Date().toISOString()};   // las fotos NO van acá
@@ -760,7 +819,7 @@ const encabezadoPdf = (titulo, sub) => `<div style="display:flex;align-items:cen
 function textoParte(p){
   const minT = p.paradas.reduce((a,x)=>a+x.min,0);
   return `*PAMPASS – Parte de turno*\n${fFecha(p.fecha)} · Turno ${p.turno} · ${p.operario}\n`+(p.plantaParada?`🛑 ${txtPlantaParada(p)}\n`:"")+
-    `Producción: ${fmt(p.tn)} Tn → ${nombresDestino(p)}\nArranque: ${txtArranque(p)} · Parada: ${txtParada(p)} (${fmtH(hMarcha(p))} en marcha)\n`+
+    `Producción: ${fmt(p.tn)} Tn → ${nombresDestino(p)}\nMarcha: ${txtTramos(p)} (${fmtH(hMarcha(p))} en marcha)\n`+
     `Paradas: ${p.paradas.length} (${minT} min → ${fmt(tnPerdidas(minT))} Tn)\n`+
     `Stock silos: ${fmt(p.silos.reduce((a,s)=>a+s.tn,0))} Tn`+(p.novedades?`\nNovedades: ${p.novedades}`:"");
 }
@@ -872,9 +931,9 @@ function rSilosSVG(silos, destinos){
     const x=i*cw+(cw-sw)/2, base=top+cuerpo, col = destinos.includes(s.id) ? "#B86B2B" : "#C98E55";
     const nivel = base - hch*Math.min(s.chapas,nch);
     g+=`<polygon points="${x},${top} ${x+sw/2},${top-14} ${x+sw},${top}" fill="#E8ECF0" stroke="#7F8FA3"/>`;
-    if(s.chapas>0||s.pct>0) g+=`<polygon points="${x},${base} ${x+sw},${base} ${x+sw*.64},${base+26} ${x+sw*.36},${base+26}" fill="${col}"/>`;
+    const fr = s.chapas>0 ? 1 : Math.cbrt(Math.max(0,Math.min(100,s.pct))/100);   // nivel dentro de la tolva
+    if(fr>0){ const yl=base+26-26*fr, wl=sw*(0.28+0.72*fr); g+=`<polygon points="${x+(sw-wl)/2},${yl} ${x+(sw+wl)/2},${yl} ${x+sw*.64},${base+26} ${x+sw*.36},${base+26}" fill="${col}"/>`; }
     if(s.chapas>0) g+=`<rect x="${x}" y="${nivel}" width="${sw}" height="${base-nivel}" fill="${col}"/>`;
-    if(s.pct>0 && s.chapas<nch){ const hc=hch*s.pct/100; g+=`<polygon points="${x},${nivel} ${x+sw},${nivel} ${x+sw/2},${nivel-hc}" fill="${col}"/>`; }
     if(destinos.includes(s.id)) g+=`<rect x="${x}" y="${top}" width="${sw}" height="${cuerpo}" fill="url(#rayasDest)"/>`;
     g+=`<rect x="${x}" y="${top}" width="${sw}" height="${cuerpo}" fill="none" stroke="#7F8FA3" stroke-width="1.2"/>`;
     for(let k=1;k<nch;k++) g+=`<line x1="${x}" x2="${x+sw}" y1="${base-hch*k}" y2="${base-hch*k}" stroke="#9AA7B3"/>`;
@@ -885,6 +944,7 @@ function rSilosSVG(silos, destinos){
   return `<svg viewBox="0 -14 ${W} ${H+14}" width="100%" style="display:block">${g}</svg>`;
 }
 function rSilosBloque(titulo, silos, destinos){
+  silos = ordSilos(silos);
   const disp = disponibilidad(silos), stock = silos.reduce((a,s)=>a+s.tn,0);
   return `<div class="r-bloque"><div class="r-titulo">${titulo}</div>
   <table class="r-ind"><tbody><tr>
@@ -925,7 +985,7 @@ function bloquesParte(p){
     <tr class="r-enc"><th>Producción</th><th>Horas en marcha</th><th>Rendimiento horario</th><th>Paradas</th></tr>
     <tr class="r-kpi">
       <td class="r-val"><b>${fmt(p.tn)} <span class="u">Tn</span></b><small>destino: ${esc(nombresDestino(p))}</small></td>
-      <td class="r-val"><b>${fmtH(hM)}</b><small>${txtArranque(p)} → ${txtParada(p)}</small></td>
+      <td class="r-val"><b>${fmtH(hM)}</b><small>${txtTramos(p)}</small></td>
       <td class="r-val"><b class="${rCss(rend==null?null:rend>=CONF.capacidad*0.9)}">${rend==null?'s/d':fmt(rend,2)+' <span class="u">Tn/h</span>'}</b><small>capacidad teórica ${fmt(CONF.capacidad,1)} Tn/h</small></td>
       <td class="r-val"><b class="${minT?'r-no':'r-ok'}">${p.paradas.length} · ${minT} min</b><small>${fmt(tnPerdidas(minT))} Tn perdidas</small></td>
     </tr></tbody></table>`);
@@ -934,7 +994,7 @@ function bloquesParte(p){
   b.push(rSilosBloque(`SILOS · NIVEL AL CIERRE DEL TURNO ${p.turno.toUpperCase()}`, p.silos, destinos));
   b.push(`<div class="r-bloque"><div class="r-titulo">NOVEDADES DEL TURNO</div><table><tbody><tr><td class="r-izq" style="padding:10px">${p.novedades?`<div class="r-texto">${esc(p.novedades)}</div>`:'<span class="r-sinnov">Sin novedades.</span>'}</td></tr></tbody></table></div>`);
   for(let i=0;i<fotos.length;i+=3) b.push(`<div class="r-imgs">${fotos.slice(i,i+3).map((f,j)=>`<div><img src="${f}"><span>Foto ${i+j+1}</span></div>`).join("")}</div>`);
-  b.push(`<div class="r-pie">Parte cargado por ${esc(p.operario)} el ${new Date(p.guardado).toLocaleString("es-AR")}. Tn perdidas = minutos ÷ 60 × ${fmt(CONF.capacidad,1)} Tn/h. Stock por cubicación (chapas + % del cono) con densidad ${fmt(CONF.densidad,0)} kg/m³.</div>`);
+  b.push(`<div class="r-pie">Parte cargado por ${esc(p.operario)} el ${new Date(p.guardado).toLocaleString("es-AR")}. Tn perdidas = minutos ÷ 60 × ${fmt(CONF.capacidad,1)} Tn/h. Stock por cubicación (% del cono + chapas llenas) con densidad ${fmt(CONF.densidad,0)} kg/m³.</div>`);
   return b;
 }
 
@@ -1059,11 +1119,11 @@ function tomarNota(){ if(ultimoDia && ultimoDia.notaSup !== $("iNota").value.tri
 function textoInforme(){
   const d = ultimoDia;
   return `*PAMPASS – Informe de producción diario ${fFecha(d.f)}*\n\nProducción total: ${fmt(d.tn)} Tn\n`+
-    d.ps.map(p=>`  • Turno ${p.turno} – ${p.operario}: ${fmt(p.tn)} Tn → ${nombresDestino(p)} (arranque ${txtArranque(p)}, parada ${txtParada(p)}, ${fmtH(hMarcha(p))} en marcha)`).join("\n")+
+    d.ps.map(p=>`  • Turno ${p.turno} – ${p.operario}: ${fmt(p.tn)} Tn → ${nombresDestino(p)} (marcha ${txtTramos(p)}: ${fmtH(hMarcha(p))})`).join("\n")+
     `\n\nParadas: ${d.todas.length} · ${d.minT} min → ${fmt(d.perd)} Tn perdidas\n`+d.rs.map(r=>`  • ${r.tipo}: ${r.cant} (${r.min} min)`).join("\n")+
     (d.todas.length ? `\n\nDetalle:\n`+d.todas.map(x=>`  • [${x.turno}] ${x.tipo} – ${x.cat?x.cat+" / ":""}${x.motivo}: ${x.min} min${x.com?" – "+x.com:""}`).join("\n") : "")+
     `\n\nNovedades:\n`+(d.notaSup?`  • Supervisión: ${d.notaSup}\n`:"")+d.ps.map(p=>`  • Turno ${p.turno}: ${p.plantaParada?txtPlantaParada(p)+". ":""}${p.novedades||(p.plantaParada?"":"Sin novedades.")}`).join("\n")+
-    `\n\nStock en silos (cierre turno ${d.ult.turno}):\n`+d.ult.silos.map(s=>`  • ${s.nombre}: ${fmt(s.tn)} Tn`).join("\n")+`\n  Total: ${fmt(d.stock)} Tn`+
+    `\n\nStock en silos (cierre turno ${d.ult.turno}):\n`+ordSilos(d.ult.silos).map(s=>`  • ${s.nombre}: ${fmt(s.tn)} Tn`).join("\n")+`\n  Total: ${fmt(d.stock)} Tn`+
     (()=>{ const x=disponibilidad(d.ult.silos); return `\n\nDisponibilidad de almacenamiento: ${fmt(x.libre)} Tn libres (${fmt(x.pct,0)} % de ${fmt(x.cap,0)} Tn)`; })();
 }
 const hayDia = () => { if(!ultimoDia || !ultimoDia.ps.length){ $("msgInf").innerHTML=`<div class="aviso err">No hay datos para ese día.</div>`; return false; } return true; };
