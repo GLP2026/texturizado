@@ -238,11 +238,11 @@ svg text{font-family:"Segoe UI",Roboto,Arial,sans-serif}
   <div class="card">
     <h2><span class="n">3</span>Stock en silos</h2>
     <table>
-      <thead><tr><th>Silo</th><th style="width:120px;text-align:center">Mandé producción</th><th style="width:150px">% del cono (tolva)</th><th style="width:150px">Chapas (anillos)</th><th class="num" style="width:150px">Stock estimado</th></tr></thead>
+      <thead><tr><th>Silo</th><th style="width:120px;text-align:center">Mandé producción</th><th style="width:160px">Cono (tolva)</th><th style="width:150px">Chapas (anillos)</th><th class="num" style="width:150px">Stock estimado</th></tr></thead>
       <tbody id="tSilos"></tbody>
       <tfoot><tr><td colspan="4"><b>Total stock</b></td><td class="num"><b id="stockTot">0,0 Tn</b></td></tr></tfoot>
     </table>
-    <div style="font-size:12px;color:var(--suave);margin-top:8px">El silo se llena desde el cono: las chapas se habilitan recién cuando el cono está al 100 %.</div>
+    <div style="font-size:12px;color:var(--suave);margin-top:8px">El silo se llena desde el cono. Si cargás chapas, el cono se pone solo en «Lleno». Con el cono vacío, 1/4, 1/2 o 3/4 no se pueden cargar chapas.</div>
     <div id="errSilos"></div>
   </div>
 
@@ -465,6 +465,8 @@ function completarConf(){
 }
 function ordenSilo(id){ const i=["S1","S2","S5","S6","SA"].indexOf(id); return i<0?99:i; }
 const ordSilos = arr => [...arr].sort((a,b)=>ordenSilo(a.id)-ordenSilo(b.id));
+const NIVELES_CONO = [["0","Vacío"],["25","1/4 de cono"],["50","1/2 cono"],["75","3/4 de cono"],["100","Lleno"]];
+const conoTxt = pct => ({0:"vacío",25:"1/4",50:"1/2",75:"3/4",100:"lleno"})[pct] ?? `${fmt(pct,0)} %`;
 const urlSheets = () => (cargar("pampass_url","") || SHEETS_URL_FIJA).trim();
 let usuario = null, rol = null, fotos = [], ultimoParte = null, ultimoDia = null, pinPara = null;
 
@@ -567,8 +569,8 @@ function armarParte(){
   fotos=[]; pintarFotos(); ultimoParte=null;
   $("tSilos").innerHTML = CONF.silos.map(s=>`<tr><td><b>${esc(s.nombre)}</b></td>
     <td style="text-align:center"><input type="checkbox" class="dest" data-dest="${s.id}" title="Marcá si mandaste producción a este silo"></td>
-    <td><input type="number" min="0" max="100" step="1" data-s="${s.id}" data-k="pct" inputmode="numeric" placeholder="0 a 100" oninput="recalc()"></td>
-    <td><input type="number" min="0" ${s.maxChapas?`max="${s.maxChapas}"`:""} step="1" data-s="${s.id}" data-k="ch" inputmode="numeric" placeholder="${s.maxChapas?"0 a "+s.maxChapas:"0"}" oninput="recalc()"></td>
+    <td><select data-s="${s.id}" data-k="pct" onchange="conoCambio('${s.id}')"><option value="">Elegir…</option>${NIVELES_CONO.map(([v,n])=>`<option value="${v}">${n}</option>`).join("")}</select></td>
+    <td><input type="number" min="0" ${s.maxChapas?`max="${s.maxChapas}"`:""} step="1" data-s="${s.id}" data-k="ch" inputmode="numeric" placeholder="${s.maxChapas?"0 a "+s.maxChapas:"0"}" oninput="chapasCambio('${s.id}')"></td>
     <td class="num" id="st_${s.id}">0,0 Tn</td></tr>`).join("");
   $("errSilos").innerHTML = ""; $("listaParadas").innerHTML = "";
   $("notaCap").textContent = `Tn perdidas = minutos ÷ 60 × ${fmt(CONF.capacidad,1)} Tn/h (capacidad teórica).`;
@@ -707,14 +709,20 @@ function resumenTipos(paradas){
   return Object.keys(TIPOS).map(t=>{ const ps = paradas.filter(p=>p.tipo===t), min = ps.reduce((a,p)=>a+p.min,0);
     return {tipo:t, color:TIPOS[t].color, cant:ps.length, min, tn:tnPerdidas(min)}; });
 }
+/* --- Nivel del cono: Vacío, 1/4, 1/2, 3/4 o Lleno. Las chapas solo con el cono lleno --- */
+function conoCambio(id){
+  const iP=document.querySelector(`[data-s="${id}"][data-k="pct"]`), iC=document.querySelector(`[data-s="${id}"][data-k="ch"]`);
+  const s=CONF.silos.find(x=>x.id===id), parcial = iP.value!=="" && iP.value!=="100";
+  iC.disabled = parcial;
+  if(parcial){ iC.value="0"; iC.placeholder="0"; } else { if(iC.value==="0" && iP.value==="") iC.value=""; iC.placeholder = s.maxChapas?"0 a "+s.maxChapas:"0"; }
+  recalc();
+}
+function chapasCambio(id){
+  const iP=document.querySelector(`[data-s="${id}"][data-k="pct"]`), iC=document.querySelector(`[data-s="${id}"][data-k="ch"]`);
+  if(nro(iC.value)>0) iP.value="100";
+  recalc();
+}
 function recalc(){
-  // habilita las chapas solo con el cono al 100 %
-  CONF.silos.forEach(s=>{
-    const iP=document.querySelector(`[data-s="${s.id}"][data-k="pct"]`), iC=document.querySelector(`[data-s="${s.id}"][data-k="ch"]`);
-    const lleno = iP.value!=="" && nro(iP.value)===100;
-    iC.disabled = !lleno; if(!lleno) iC.value="";
-    iC.placeholder = lleno ? (s.maxChapas?"0 a "+s.maxChapas:"0") : "cono al 100 %";
-  });
   const ss = leerSilos(); ss.forEach(s=>$("st_"+s.id).textContent = s.errores.length ? "—" : fmt(s.tn)+" Tn");
   const errS = ss.flatMap(s=>s.errores);
   $("errSilos").innerHTML = errS.length ? `<div class="aviso err">⚠ ${errS.join("<br>⚠ ")}</div>` : "";
@@ -736,6 +744,7 @@ async function guardarParte(){
     if(!x.arranque && !x.recibio) faltan.push(`hora de arranque del tramo ${i+1}`+(i===0?" (o marcá «Recibí la planta en marcha»)":""));
     if(!x.parada && !x.entrego) faltan.push(`hora de parada del tramo ${i+1}`+(i===nt-1?" (o marcá «Entregué la planta en marcha»)":""));
   });
+  CONF.silos.forEach(s=>{ if(document.querySelector(`[data-s="${s.id}"][data-k="pct"]`).value==="") faltan.push(`${s.nombre}: elegí el nivel del cono (o cargá las chapas)`); });
   leerSilos().forEach(s=>s.errores.forEach(e=>faltan.push(e)));
   if(tn>0 && !leerSilos().some(s=>s.destino)) faltan.push("a qué silo(s) mandaste la producción (columna «Mandé producción»)");
   leerParadas().forEach((p,i)=>{ if(!p.tipo||!p.motivo||!p.min) faltan.push(`parada ${i+1} (tipo, motivo y minutos)`); });
@@ -959,7 +968,7 @@ function rSilosBloque(titulo, silos, destinos){
       <tr><td colspan="${silos.length}" class="r-silos-dib">${rSilosSVG(silos, destinos)}</td></tr>
       <tr>${silos.map(s=>{ const c=capSilo(CONF.silos.find(x=>x.id===s.id)||{});
         return `<td class="${destinos.includes(s.id)?'r-stex':''}"><b>${esc(s.nombre.replace(/ \(.*\)/,""))}</b>
-        <div class="r-stn">${fmt(s.tn)} <small>Tn</small></div><div>${fmt(s.chapas,0)} chapa${s.chapas==1?'':'s'} · cono ${fmt(s.pct,0)} %</div>
+        <div class="r-stn">${fmt(s.tn)} <small>Tn</small></div><div>${fmt(s.chapas,0)} chapa${s.chapas==1?'':'s'} · cono ${conoTxt(s.pct)}</div>
         <div class="r-smat">${c!=null?`libre ${fmt(Math.max(0,c-s.tn))} Tn`:'capacidad s/d'}</div></td>`; }).join("")}</tr>
     </tbody></table></td></tr></tbody></table>
   ${rLeyenda([["#B86B2B","Silo que recibió producción","cuad"],["#C98E55","Texturizado","cuad"]])}
