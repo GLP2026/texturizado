@@ -229,7 +229,8 @@ svg text{font-family:"Segoe UI",Roboto,Arial,sans-serif}
     </div>
     <div class="grid g3" id="boxMarcha" style="margin-top:14px">
       <div>
-        <label>Toneladas producidas en mi turno (Tn)</label><input id="pTn" inputmode="decimal" placeholder="0,0">
+        <label>Toneladas producidas en mi turno (Tn)</label><input id="pTn" inputmode="decimal" placeholder="0,0" oninput="validarTn()">
+        <div id="avisoTn"></div>
         <div style="font-size:12px;color:var(--suave);margin-top:6px">Lo producido desde que entrás hasta que salís.</div>
       </div>
     </div>
@@ -339,6 +340,7 @@ svg text{font-family:"Segoe UI",Roboto,Arial,sans-serif}
         <div><label>Densidad aparente texturizado (kg/m³)</label><input id="cDens" inputmode="decimal"></div>
         <div><label>Grupo de WhatsApp</label><input id="cGrupo"></div>
         <div><label>Objetivo diario de producción (Tn)</label><input id="cObjDia" inputmode="decimal"></div>
+        <div><label>Producción máxima por turno (Tn)</label><input id="cMaxTn" inputmode="decimal"></div>
         <div><label>Objetivo de horas en marcha por día</label><input id="cObjMarcha" inputmode="decimal"></div>
         <div><label>Elaboró (firma del informe diario)</label><input id="cElaboro"></div>
         <div><label>PIN administrador</label><input id="cPin" type="password"></div>
@@ -388,6 +390,14 @@ svg text{font-family:"Segoe UI",Roboto,Arial,sans-serif}
   <div style="font-size:12px;color:var(--suave);margin-top:8px">Podés sacar varias seguidas.</div>
 </div></div>
 
+<!-- Cartel: producción fuera de rango -->
+<div class="modal oculto" id="modalTn"><div class="box" style="width:380px;border-top:6px solid var(--rojo)">
+  <div style="font-size:44px;line-height:1">⚠️</div>
+  <h3 style="margin:8px 0;color:var(--rojo)">Revisá la producción</h3>
+  <div id="modalTnTxt" style="font-size:15px;line-height:1.5"></div>
+  <button class="btn" style="margin-top:16px;width:100%" onclick="cerrarCartelTn()">Corregir</button>
+</div></div>
+
 <!-- Modal PIN -->
 <div class="modal oculto" id="modalPin"><div class="box">
   <h3 style="margin-top:0;color:var(--azul-osc)" id="pinTit">Acceso</h3>
@@ -411,6 +421,7 @@ const CONF_DEF = {
   capacidad: 4,            // Tn/h teóricas
   densidad: 300,           // kg/m³ aparente del texturizado (A CONFIRMAR)
   grupoWA: "Partes Texturizado",
+  maxTnTurno: 50,          // producción máxima que se puede cargar en un turno (Tn)
   objDia: 40,              // objetivo diario de producción (Tn) – A CONFIRMAR
   objMarcha: 12,           // objetivo de horas en marcha por día – A CONFIRMAR
   elaboro: "Supervisor",   // firma del informe diario
@@ -458,7 +469,7 @@ let CONF = Object.assign({}, CONF_DEF, cargar("pampass_conf", {}));
 CONF.turnos = CONF_DEF.turnos; completarConf();
 // Completa datos nuevos si la configuración guardada es de una versión anterior
 function completarConf(){
-  ["pinSup","grupoWA","horarios","objDia","objMarcha","elaboro","mailPara","mailCc","mailTexto"].forEach(k=>{ if(!(k in CONF)) CONF[k]=JSON.parse(JSON.stringify(CONF_DEF[k])); });
+  ["pinSup","grupoWA","horarios","maxTnTurno","objDia","objMarcha","elaboro","mailPara","mailCc","mailTexto"].forEach(k=>{ if(!(k in CONF)) CONF[k]=JSON.parse(JSON.stringify(CONF_DEF[k])); });
   CONF.silos.forEach(s=>{ if(!("capTn" in s)) s.capTn=null; });
   CONF.silos.sort((a,b)=>ordenSilo(a.id)-ordenSilo(b.id));   // silo de acopio siempre al final
   CONF.silos.forEach(s=>{ if(!("maxChapas" in s)){ const d=CONF_DEF.silos.find(x=>x.id===s.id); s.maxChapas = d?d.maxChapas:null; } });
@@ -562,7 +573,7 @@ function armarParte(){
   $("pOp").value = usuario; $("pFecha").value = hoyISO();
   $("pTurno").innerHTML = CONF.turnos.map(t=>`<option>${t}</option>`).join("");
   $("pTurno").selectedIndex = new Date().getHours() < 14 ? 0 : 1;
-  ["pTn","pNov"].forEach(id=>$(id).value="");
+  ["pTn","pNov"].forEach(id=>$(id).value=""); $("avisoTn").innerHTML=""; $("pTn").style.borderColor="";
   $("pPlantaParada").checked=false; $("listaTramos").innerHTML=""; agregarTramo();
   $("pParMotivo").value=""; $("pParCom").value=""; togglePlantaParada();
   $("msgParte").innerHTML=""; $("envioParte").classList.add("oculto"); $("vistaParteDoc").classList.add("oculto"); $("grupoTxt").textContent = CONF.grupoWA;
@@ -584,6 +595,21 @@ function togglePlantaParada(){
   if(on){ $("listaTramos").innerHTML=""; agregarTramo(); $("pTn").value="0"; }
   else { if($("pTn").value==="0") $("pTn").value=""; }
 }
+
+/* --- Producción: no puede superar el máximo por turno (evita cargar 25000 en vez de 25) --- */
+function validarTn(){
+  const tn = nro($("pTn").value), mal = tn > CONF.maxTnTurno;
+  $("pTn").style.borderColor = mal ? "var(--rojo)" : "";
+  $("avisoTn").innerHTML = mal ? `<div class="aviso err" style="margin-top:6px">⚠ Máximo ${fmt(CONF.maxTnTurno,0)} Tn por turno. Revisá el valor.</div>` : "";
+}
+function cartelTn(tn){
+  const sug = tn>=1000 ? tn/1000 : null;
+  $("modalTnTxt").innerHTML = `Cargaste <b>${fmt(tn, tn%1?1:0)} Tn</b>, pero en un turno se pueden producir como máximo <b>${fmt(CONF.maxTnTurno,0)} Tn</b>.`
+    + (sug!=null && sug<=CONF.maxTnTurno ? `<br><br>¿Quisiste poner <b>${fmt(sug,1)} Tn</b>?` : "")
+    + `<br><br><span style="font-size:13px;color:var(--suave)">Las toneladas se cargan en Tn, no en kg.</span>`;
+  $("modalTn").classList.remove("oculto");
+}
+function cerrarCartelTn(){ $("modalTn").classList.add("oculto"); $("pTn").focus(); $("pTn").select(); }
 
 /* --- Marcha de planta: uno o varios tramos de arranque → parada en el turno --- */
 function agregarTramo(){
@@ -748,6 +774,7 @@ async function guardarParte(){
   leerSilos().forEach(s=>s.errores.forEach(e=>faltan.push(e)));
   if(tn>0 && !leerSilos().some(s=>s.destino)) faltan.push("a qué silo(s) mandaste la producción (columna «Mandé producción»)");
   leerParadas().forEach((p,i)=>{ if(!p.tipo||!p.motivo||!p.min) faltan.push(`parada ${i+1} (tipo, motivo y minutos)`); });
+  if(tn > CONF.maxTnTurno){ cartelTn(tn); return; }
   if(faltan.length){ $("msgParte").innerHTML=`<div class="aviso err">⚠ Falta completar o corregir:<br>• ${faltan.join("<br>• ")}</div>`; return; }
 
   const p = {fecha:$("pFecha").value, turno:$("pTurno").value, operario:usuario,
@@ -1318,7 +1345,7 @@ async function armarHist(){
 function armarConf(){
   $("cUrl").value = cargar("pampass_url","") || SHEETS_URL_FIJA;
   $("cCap").value=String(CONF.capacidad).replace(".",","); $("cDens").value=CONF.densidad; $("cGrupo").value=CONF.grupoWA;
-  $("cObjDia").value=String(CONF.objDia).replace(".",","); $("cObjMarcha").value=String(CONF.objMarcha).replace(".",","); $("cElaboro").value=CONF.elaboro;
+  $("cObjDia").value=String(CONF.objDia).replace(".",","); $("cMaxTn").value=String(CONF.maxTnTurno).replace(".",","); $("cObjMarcha").value=String(CONF.objMarcha).replace(".",","); $("cElaboro").value=CONF.elaboro;
   $("cMailPara").value=CONF.mailPara; $("cMailCc").value=CONF.mailCc; $("cMailTexto").value=CONF.mailTexto;
   $("cMIni").value=CONF.horarios["Mañana"].ini; $("cMFin").value=CONF.horarios["Mañana"].fin;
   $("cTIni").value=CONF.horarios["Tarde"].ini; $("cTFin").value=CONF.horarios["Tarde"].fin;
@@ -1343,7 +1370,7 @@ async function reiniciarBase(){
 async function guardarConf(){
   guardar("pampass_url", $("cUrl").value.trim());
   CONF.capacidad=nro($("cCap").value)||4; CONF.densidad=nro($("cDens").value)||300; CONF.grupoWA=$("cGrupo").value.trim()||CONF_DEF.grupoWA;
-  CONF.objDia=nro($("cObjDia").value)||CONF_DEF.objDia; CONF.objMarcha=nro($("cObjMarcha").value)||CONF_DEF.objMarcha; CONF.elaboro=$("cElaboro").value.trim()||CONF_DEF.elaboro;
+  CONF.objDia=nro($("cObjDia").value)||CONF_DEF.objDia; CONF.maxTnTurno=nro($("cMaxTn").value)||CONF_DEF.maxTnTurno; CONF.objMarcha=nro($("cObjMarcha").value)||CONF_DEF.objMarcha; CONF.elaboro=$("cElaboro").value.trim()||CONF_DEF.elaboro;
   const limpiarMails = s => s.split(/[;,\n]+/).map(x=>x.trim()).filter(Boolean).join("; ");
   CONF.mailPara=limpiarMails($("cMailPara").value); CONF.mailCc=limpiarMails($("cMailCc").value); CONF.mailTexto=$("cMailTexto").value.trim()||CONF_DEF.mailTexto;
   CONF.pin=$("cPin").value||"1234"; CONF.pinSup=$("cPinSup").value; CONF.operarios=$("cOps").value.split(",").map(s=>s.trim()).filter(Boolean);
